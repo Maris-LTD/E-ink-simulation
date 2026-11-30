@@ -157,8 +157,7 @@ fun LibraryScreen(
   billing: PlayBillingManager? = null,
   proGate: ProFeatureGate? = null,
   sampleBooksSeeder: SampleBooksSeeder? = null,
-  openTutorialRequested: Boolean = false,
-  onConsumeTutorialRequest: () -> Unit = {},
+  onOpenTutorial: (Int) -> Unit = {},
   onOpenBook: (String, String?) -> Unit,
   onOpenStats: () -> Unit,
   onOpenSettings: () -> Unit = onOpenStats,
@@ -166,8 +165,6 @@ fun LibraryScreen(
 ) {
   val context = LocalContext.current
   val tutorialPrefs = remember { context.getSharedPreferences("eink_tutorial_prefs", android.content.Context.MODE_PRIVATE) }
-  var tutorialOpen by remember { mutableStateOf(false) }
-  var tutorialInitialPage by remember { mutableStateOf(0) }
   var paywallOpen by remember { mutableStateOf(false) }
   var paywallFeature by remember { mutableStateOf<ProFeature?>(null) }
   val entitlement = proGate?.entitlement?.collectAsStateWithLifecycle()?.value ?: ProEntitlement()
@@ -175,13 +172,6 @@ fun LibraryScreen(
   var setupBannerDismissed by remember { mutableStateOf(tutorialPrefs.getBoolean("setup_banner_dismissed", false)) }
   var milestoneNudgeDismissed by remember {
     mutableStateOf(tutorialPrefs.getBoolean("pro_milestone_nudge_dismissed", false))
-  }
-  fun markTutorialSeen() {
-    tutorialPrefs.edit().putBoolean("tutorial_seen", true).apply()
-  }
-  fun dismissTutorial() {
-    tutorialOpen = false
-    markTutorialSeen()
   }
 
   val books by viewModel.books.collectAsStateWithLifecycle()
@@ -229,13 +219,6 @@ fun LibraryScreen(
   LaunchedEffect(booksLoaded, sampleBooksSeeder) {
     if (booksLoaded) {
       sampleBooksSeeder?.seedIfNeeded()
-    }
-  }
-  LaunchedEffect(openTutorialRequested) {
-    if (openTutorialRequested) {
-      tutorialInitialPage = 0
-      tutorialOpen = true
-      onConsumeTutorialRequest()
     }
   }
   LaunchedEffect(Unit) { viewModel.messages.collect { snackbarHostState.showSnackbar(it) } }
@@ -288,8 +271,7 @@ fun LibraryScreen(
     Column(
       modifier =
         Modifier.padding(padding)
-          .fillMaxSize()
-          .then(if (tutorialOpen) Modifier.clearAndSetSemantics {} else Modifier),
+          .fillMaxSize(),
     ) {
       LibraryHeader(
         isPro = isPro,
@@ -344,8 +326,7 @@ fun LibraryScreen(
               .background(MaterialTheme.colorScheme.surfaceVariant, EInkShapes.Card)
               .border(EInkBorder.Card, MaterialTheme.colorScheme.outlineVariant, EInkShapes.Card)
               .clickable {
-                tutorialInitialPage = 1
-                tutorialOpen = true
+                onOpenTutorial(1)
               }
               .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -639,23 +620,6 @@ fun LibraryScreen(
               color = MaterialTheme.colorScheme.secondary,
             )
           }
-        },
-      )
-    }
-    if (tutorialOpen) {
-      TutorialOverlay(
-        settings = settings,
-        onUpdateSettings = onUpdateSettings,
-        onImportBook = {
-          launchImportPicker(arrayOf("application/epub+zip", "application/pdf", "application/vnd.comicbook+zip", "application/x-cbz"))
-        },
-        onMarkSeen = ::markTutorialSeen,
-        onDismiss = ::dismissTutorial,
-        initialPage = tutorialInitialPage,
-        proGate = proGate,
-        onRequirePro = { feature ->
-          paywallFeature = feature
-          paywallOpen = true
         },
       )
     }

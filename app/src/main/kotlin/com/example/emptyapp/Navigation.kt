@@ -1,7 +1,10 @@
 package com.example.emptyapp
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,11 +37,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.emptyapp.data.billing.ProFeature
 import com.example.emptyapp.ui.eink.BookOpenIcon
 import com.example.emptyapp.ui.eink.EInkBorder
 import com.example.emptyapp.ui.eink.EInkShapes
@@ -46,6 +53,8 @@ import com.example.emptyapp.ui.library.LibraryScreen
 import com.example.emptyapp.ui.library.LibraryViewModel
 import com.example.emptyapp.ui.library.ReaderAvatarIcon
 import com.example.emptyapp.ui.library.ReadingStatsScreen
+import com.example.emptyapp.ui.library.TutorialOverlay
+import com.example.emptyapp.ui.monet.ProPaywallSheet
 import kotlinx.coroutines.launch
 
 @Composable
@@ -57,7 +66,23 @@ fun MainNavigation(
   val container = (context.applicationContext as EmptyApplication).container
   val pagerState = rememberPagerState(initialPage = 0) { 3 }
   val scope = rememberCoroutineScope()
-  var openTutorialRequested by rememberSaveable { mutableStateOf(false) }
+  val settings by container.settings.settings.collectAsStateWithLifecycle()
+  val tutorialPrefs = remember { context.getSharedPreferences("eink_tutorial_prefs", Context.MODE_PRIVATE) }
+  var tutorialOpen by rememberSaveable { mutableStateOf(!tutorialPrefs.getBoolean("tutorial_seen", false)) }
+  var tutorialInitialPage by rememberSaveable { mutableIntStateOf(0) }
+  var tutorialPaywallOpen by remember { mutableStateOf(false) }
+  var tutorialPaywallFeature by remember { mutableStateOf<ProFeature?>(null) }
+  fun markTutorialSeen() {
+    tutorialPrefs.edit().putBoolean("tutorial_seen", true).apply()
+  }
+  fun dismissTutorial() {
+    tutorialOpen = false
+    markTutorialSeen()
+  }
+  fun openTutorial(page: Int = 0) {
+    tutorialInitialPage = page
+    tutorialOpen = true
+  }
   val viewModel = viewModel {
     LibraryViewModel(
       repository = container.library,
@@ -67,6 +92,12 @@ fun MainNavigation(
       tombstones = container.syncTombstones,
     )
   }
+  val tutorialBookPicker =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+      if (uris.isNotEmpty()) {
+        viewModel.importMultiple(uris)
+      }
+    }
 
   LaunchedEffect(externalBookUri) {
     val uri = externalBookUri ?: return@LaunchedEffect
@@ -77,78 +108,117 @@ fun MainNavigation(
     }
   }
 
-  BackHandler(enabled = pagerState.currentPage != 0) {
+  BackHandler(enabled = !tutorialOpen && pagerState.currentPage != 0) {
     scope.launch { pagerState.animateScrollToPage(0) }
   }
 
-  Column(modifier = Modifier.fillMaxSize()) {
-    HorizontalPager(
-      state = pagerState,
-      modifier = Modifier.weight(1f).fillMaxWidth(),
-      beyondViewportPageCount = 0,
-    ) { page ->
-      when (page) {
-        0 -> {
-          val settings by container.settings.settings.collectAsStateWithLifecycle()
-          LibraryScreen(
-            viewModel = viewModel,
-            settings = settings,
-            onUpdateSettings = container.settings::update,
-            grayscaleCovers = settings.grayscale,
-            billing = container.billing,
-            proGate = container.proGate,
-            sampleBooksSeeder = container.sampleBooksSeeder,
-            openTutorialRequested = openTutorialRequested,
-            onConsumeTutorialRequest = { openTutorialRequested = false },
-            onOpenBook = { id, locatorJson ->
-              context.startActivity(ReaderActivity.intentFor(context, id, locatorJson))
-            },
-            onOpenStats = {
-              scope.launch { pagerState.animateScrollToPage(1) }
-            },
-            onOpenSettings = {
-              scope.launch { pagerState.animateScrollToPage(2) }
-            },
-          )
-        }
-        1 -> {
-          StatsOrSettingsRoute(
-            container = container,
-            viewModel = viewModel,
-            initialTab = 0,
-            onOpenTutorial = {
-              scope.launch { pagerState.animateScrollToPage(0) }
-              openTutorialRequested = true
-            },
-            onBack = {
-              scope.launch { pagerState.animateScrollToPage(0) }
-            },
-          )
-        }
-        else -> {
-          StatsOrSettingsRoute(
-            container = container,
-            viewModel = viewModel,
-            initialTab = 1,
-            onOpenTutorial = {
-              scope.launch { pagerState.animateScrollToPage(0) }
-              openTutorialRequested = true
-            },
-            onBack = {
-              scope.launch { pagerState.animateScrollToPage(0) }
-            },
-          )
+  Box(modifier = Modifier.fillMaxSize()) {
+    Column(
+      modifier =
+        Modifier.fillMaxSize()
+          .then(if (tutorialOpen) Modifier.clearAndSetSemantics {} else Modifier),
+    ) {
+      HorizontalPager(
+        state = pagerState,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+        beyondViewportPageCount = 0,
+        userScrollEnabled = !tutorialOpen,
+      ) { page ->
+        when (page) {
+          0 -> {
+            LibraryScreen(
+              viewModel = viewModel,
+              settings = settings,
+              onUpdateSettings = container.settings::update,
+              grayscaleCovers = settings.grayscale,
+              billing = container.billing,
+              proGate = container.proGate,
+              sampleBooksSeeder = container.sampleBooksSeeder,
+              onOpenTutorial = { pageIndex -> openTutorial(pageIndex) },
+              onOpenBook = { id, locatorJson ->
+                context.startActivity(ReaderActivity.intentFor(context, id, locatorJson))
+              },
+              onOpenStats = {
+                scope.launch { pagerState.animateScrollToPage(1) }
+              },
+              onOpenSettings = {
+                scope.launch { pagerState.animateScrollToPage(2) }
+              },
+            )
+          }
+          1 -> {
+            StatsOrSettingsRoute(
+              container = container,
+              viewModel = viewModel,
+              initialTab = 0,
+              onOpenTutorial = {
+                scope.launch { pagerState.animateScrollToPage(0) }
+                openTutorial(0)
+              },
+              onBack = {
+                scope.launch { pagerState.animateScrollToPage(0) }
+              },
+            )
+          }
+          else -> {
+            StatsOrSettingsRoute(
+              container = container,
+              viewModel = viewModel,
+              initialTab = 1,
+              onOpenTutorial = {
+                scope.launch { pagerState.animateScrollToPage(0) }
+                openTutorial(0)
+              },
+              onBack = {
+                scope.launch { pagerState.animateScrollToPage(0) }
+              },
+            )
+          }
         }
       }
+      EInkBottomNavBar(
+        selectedIndex = pagerState.currentPage,
+        onSelectTab = { index ->
+          if (pagerState.currentPage != index) {
+            scope.launch { pagerState.animateScrollToPage(index) }
+          }
+        },
+      )
     }
-    EInkBottomNavBar(
-      selectedIndex = pagerState.currentPage,
-      onSelectTab = { index ->
-        if (pagerState.currentPage != index) {
-          scope.launch { pagerState.animateScrollToPage(index) }
-        }
-      },
-    )
+    if (tutorialOpen) {
+      TutorialOverlay(
+        settings = settings,
+        onUpdateSettings = container.settings::update,
+        onImportBook = {
+          runCatching {
+            tutorialBookPicker.launch(
+              arrayOf(
+                "application/epub+zip",
+                "application/pdf",
+                "application/vnd.comicbook+zip",
+                "application/x-cbz",
+              ),
+            )
+          }
+        },
+        onMarkSeen = ::markTutorialSeen,
+        onDismiss = ::dismissTutorial,
+        initialPage = tutorialInitialPage,
+        proGate = container.proGate,
+        onRequirePro = { feature ->
+          tutorialPaywallFeature = feature
+          tutorialPaywallOpen = true
+        },
+      )
+    }
+    if (tutorialPaywallOpen) {
+      ProPaywallSheet(
+        billing = container.billing,
+        proGate = container.proGate,
+        feature = tutorialPaywallFeature,
+        onDismiss = { tutorialPaywallOpen = false },
+      )
+    }
   }
 }
 
