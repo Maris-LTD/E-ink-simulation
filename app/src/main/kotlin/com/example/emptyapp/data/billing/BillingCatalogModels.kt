@@ -19,6 +19,7 @@ data class BillingState(
   val isLoadingCatalog: Boolean = false,
   val isRestoring: Boolean = false,
   val products: Map<String, BillingProductUi> = emptyMap(),
+  val catalogError: BillingMessage.Error? = null,
 )
 
 sealed interface BillingMessage {

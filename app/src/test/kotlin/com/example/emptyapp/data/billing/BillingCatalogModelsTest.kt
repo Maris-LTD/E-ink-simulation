@@ -213,4 +213,31 @@ class BillingCatalogModelsTest {
     assertTrue(BillingCatalogHelper.isProProduct(BillingConstants.PRODUCT_LIFETIME))
     assertFalse(BillingCatalogHelper.isProProduct(BillingConstants.PRODUCT_TIP_COFFEE))
   }
+
+  @Test
+  fun billingStatePreservesAndClearsCatalogError() {
+    val err = BillingMessage.Error(responseCode = 3, debugMessage = "Billing unavailable")
+    val withError = BillingState(isConnected = false, catalogError = err)
+    assertEquals(err, withError.catalogError)
+
+    val cleared = withError.copy(isConnected = true, catalogError = null)
+    assertNull(cleared.catalogError)
+  }
+
+  @Test
+  fun oneTimeProductUiSupportsOfferToken() {
+    val product =
+      BillingProductUi(
+        productId = BillingConstants.PRODUCT_LIFETIME,
+        title = "Lifetime",
+        description = "Forever",
+        formattedPrice = "$16.99",
+        priceAmountMicros = 16_990_000L,
+        priceCurrencyCode = "USD",
+        isSubscription = false,
+        offerToken = "inapp-offer-token",
+      )
+    assertFalse(product.isSubscription)
+    assertEquals("inapp-offer-token", product.offerToken)
+  }
 }

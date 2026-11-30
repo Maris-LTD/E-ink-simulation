@@ -69,14 +69,15 @@ class PlayBillingManager(
       override fun onBillingSetupFinished(result: BillingResult) {
         isConnecting.set(false)
         if (result.responseCode == BillingResponseCode.OK) {
-          mutableState.update { it.copy(isConnected = true) }
+          mutableState.update { it.copy(isConnected = true, catalogError = null) }
           scope.launch {
             queryCatalog()
             refreshPurchases()
           }
         } else {
-          mutableState.update { it.copy(isConnected = false) }
-          mutableMessages.tryEmit(BillingMessage.Error(result.responseCode, result.debugMessage))
+          val err = BillingMessage.Error(result.responseCode, result.debugMessage)
+          mutableState.update { it.copy(isConnected = false, catalogError = err) }
+          mutableMessages.tryEmit(err)
         }
       }
 
@@ -91,12 +92,16 @@ class PlayBillingManager(
     billingClient.startConnection(stateListener)
   }
 
+  fun clearCatalogError() {
+    mutableState.update { it.copy(catalogError = null) }
+  }
+
   suspend fun queryCatalog() {
     if (!billingClient.isReady) {
       startConnection()
       return
     }
-    mutableState.update { it.copy(isLoadingCatalog = true) }
+    mutableState.update { it.copy(isLoadingCatalog = true, catalogError = null) }
     val (subs, subsResult) =
       queryDetails(ProductType.SUBS, listOf(BillingConstants.PRODUCT_MONTHLY, BillingConstants.PRODUCT_ANNUAL))
     val (inapp, inappResult) =
@@ -109,15 +114,16 @@ class PlayBillingManager(
       productDetailsById[details.productId] = details
       details.toBillingProductUi()?.let { mapped[it.productId] = it }
     }
-    mutableState.update { it.copy(isLoadingCatalog = false, products = mapped) }
     val failedResult =
       when {
         subsResult.responseCode != BillingResponseCode.OK -> subsResult
         inappResult.responseCode != BillingResponseCode.OK -> inappResult
         else -> null
       }
-    if (failedResult != null) {
-      mutableMessages.tryEmit(BillingMessage.Error(failedResult.responseCode, failedResult.debugMessage))
+    val error = failedResult?.let { BillingMessage.Error(it.responseCode, it.debugMessage) }
+    mutableState.update { it.copy(isLoadingCatalog = false, products = mapped, catalogError = error) }
+    if (error != null) {
+      mutableMessages.tryEmit(error)
     }
   }
 
@@ -175,6 +181,15 @@ class PlayBillingManager(
         return BillingResult.newBuilder().setResponseCode(BillingResponseCode.ITEM_UNAVAILABLE).setDebugMessage(msg).build()
       }
       paramsBuilder.setOfferToken(offerToken)
+    } else if (details.productType == ProductType.INAPP) {
+      @Suppress("DEPRECATION")
+      val offerToken =
+        mutableState.value.products[productId]?.offerToken
+          ?: details.oneTimePurchaseOfferDetailsList?.firstOrNull()?.offerToken
+          ?: details.oneTimePurchaseOfferDetails?.offerToken
+      if (!offerToken.isNullOrBlank()) {
+        paramsBuilder.setOfferToken(offerToken)
+      }
     }
     val flowParams = BillingFlowParams.newBuilder().setProductDetailsParamsList(listOf(paramsBuilder.build())).build()
     val result = billingClient.launchBillingFlow(activity, flowParams)

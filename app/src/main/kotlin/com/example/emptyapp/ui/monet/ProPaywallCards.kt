@@ -144,6 +144,7 @@ internal fun PaywallTipJarSection(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       OutlinedButton(
         onClick = { onTip(BillingConstants.PRODUCT_TIP_COFFEE) },
+        enabled = products.containsKey(BillingConstants.PRODUCT_TIP_COFFEE),
         shape = EInkShapes.Control,
         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
       ) {
@@ -154,6 +155,7 @@ internal fun PaywallTipJarSection(
       }
       OutlinedButton(
         onClick = { onTip(BillingConstants.PRODUCT_TIP_BOOK) },
+        enabled = products.containsKey(BillingConstants.PRODUCT_TIP_BOOK),
         shape = EInkShapes.Control,
         modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
       ) {

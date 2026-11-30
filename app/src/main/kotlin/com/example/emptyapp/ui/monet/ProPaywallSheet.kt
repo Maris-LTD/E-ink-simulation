@@ -63,12 +63,12 @@ fun ProPaywallSheet(
   var message by remember { mutableStateOf<BillingMessage?>(null) }
 
   LaunchedEffect(billing) {
+    launch { billing.messages.collect { message = it } }
     if (!billingState.isConnected) {
       billing.startConnection()
     } else if (billingState.products.isEmpty() && !billingState.isLoadingCatalog) {
       billing.queryCatalog()
     }
-    billing.messages.collect { message = it }
   }
 
   val annualProduct = billingState.products[BillingConstants.PRODUCT_ANNUAL]
@@ -97,8 +97,15 @@ fun ProPaywallSheet(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
-        message?.let { currentMsg ->
-          PaywallMessageBanner(message = currentMsg, onDismiss = { message = null })
+        val activeMessage = message ?: billingState.catalogError
+        activeMessage?.let { currentMsg ->
+          PaywallMessageBanner(
+            message = currentMsg,
+            onDismiss = {
+              message = null
+              billing.clearCatalogError()
+            },
+          )
         }
         if (isPro) {
           ActiveProSummaryCard(entitlement = entitlement)
@@ -153,8 +160,11 @@ fun ProPaywallSheet(
                 stringResource(R.string.paywall_cta_subscribe, monthlyPrice)
               else -> stringResource(R.string.paywall_cta_subscribe, annualPrice)
             }
+          val selectedProduct = billingState.products[selectedProductId]
+          val isPurchaseReady = selectedProduct != null && !billingState.isLoadingCatalog
           Button(
             onClick = { context.findActivity()?.let { billing.launchPurchase(it, selectedProductId) } },
+            enabled = isPurchaseReady,
             shape = EInkShapes.Control,
             colors =
               ButtonDefaults.buttonColors(

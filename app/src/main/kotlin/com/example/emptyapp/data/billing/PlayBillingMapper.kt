@@ -42,7 +42,8 @@ internal fun ProductDetails.toBillingProductUi(): BillingProductUi? {
       offerToken = selected.offerToken,
     )
   }
-  val oneTime = oneTimePurchaseOfferDetails ?: return null
+  @Suppress("DEPRECATION")
+  val oneTime = oneTimePurchaseOfferDetailsList?.firstOrNull() ?: oneTimePurchaseOfferDetails ?: return null
   return BillingProductUi(
     productId = productId,
     title = title,
@@ -51,5 +52,6 @@ internal fun ProductDetails.toBillingProductUi(): BillingProductUi? {
     priceAmountMicros = oneTime.priceAmountMicros,
     priceCurrencyCode = oneTime.priceCurrencyCode,
     isSubscription = false,
+    offerToken = oneTime.offerToken,
   )
 }
