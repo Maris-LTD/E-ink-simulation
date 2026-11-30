@@ -29,7 +29,7 @@ object EInkPreferencesMapper {
       textAlign = if (settings.justifyText) TextAlign.JUSTIFY else TextAlign.START,
       pageMargins = settings.pageMargins,
       publisherStyles = false,
-      scroll = false,
+      scroll = settings.verticalScroll,
       columnCount = ColumnCount.ONE,
     )
 

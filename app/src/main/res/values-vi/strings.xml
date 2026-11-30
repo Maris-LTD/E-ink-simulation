@@ -163,6 +163,7 @@
     <string name="settings_ghosting">Lưu ảnh mờ (Ghosting)</string>
     <string name="settings_reader_footer">Thanh tiến độ E-Reader</string>
     <string name="settings_focus_mode">Chế độ Tập trung (Focus)</string>
+    <string name="settings_vertical_scroll">Kéo trang dọc (cuộn liên tục)</string>
     <string name="settings_lockscreen_reader">Đọc trên màn hình khóa</string>
     <string name="settings_volume_turn_pages">Phím âm lượng lật trang</string>
     <string name="settings_orientation">Hướng màn hình</string>

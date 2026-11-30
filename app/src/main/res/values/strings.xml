@@ -163,6 +163,7 @@
     <string name="settings_ghosting">E-Ink ghosting</string>
     <string name="settings_reader_footer">E-Reader progress bar</string>
     <string name="settings_focus_mode">Focus Mode</string>
+    <string name="settings_vertical_scroll">Vertical scroll (infinite)</string>
     <string name="settings_lockscreen_reader">Lock screen reading</string>
     <string name="settings_volume_turn_pages">Volume buttons turn pages</string>
     <string name="settings_orientation">Orientation</string>

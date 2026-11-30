@@ -39,6 +39,7 @@ data class EInkSettings(
   val lockScreenReader: Boolean = true,
   val focusMode: Boolean = false,
   val pdfAutoCrop: Boolean = true,
+  val verticalScroll: Boolean = false,
   val volumeButtonsTurnPages: Boolean = true,
   val appLanguage: AppLanguage = AppLanguage.SYSTEM,
 )

@@ -65,6 +65,7 @@ class EInkSettingsStore private constructor(
       lockScreenReader = sharedPrefs.getBoolean(KEY_LOCK_SCREEN_READER, defaults.lockScreenReader),
       focusMode = sharedPrefs.getBoolean(KEY_FOCUS_MODE, defaults.focusMode),
       pdfAutoCrop = sharedPrefs.getBoolean(KEY_PDF_AUTO_CROP, defaults.pdfAutoCrop),
+      verticalScroll = sharedPrefs.getBoolean(KEY_VERTICAL_SCROLL, defaults.verticalScroll),
       volumeButtonsTurnPages = sharedPrefs.getBoolean(KEY_VOLUME_TURN_PAGES, defaults.volumeButtonsTurnPages),
       appLanguage = enumOf(sharedPrefs.getString(KEY_APP_LANGUAGE, null), defaults.appLanguage),
     )
@@ -94,6 +95,7 @@ class EInkSettingsStore private constructor(
       .putBoolean(KEY_LOCK_SCREEN_READER, value.lockScreenReader)
       .putBoolean(KEY_FOCUS_MODE, value.focusMode)
       .putBoolean(KEY_PDF_AUTO_CROP, value.pdfAutoCrop)
+      .putBoolean(KEY_VERTICAL_SCROLL, value.verticalScroll)
       .putBoolean(KEY_VOLUME_TURN_PAGES, value.volumeButtonsTurnPages)
       .putString(KEY_APP_LANGUAGE, value.appLanguage.name)
       .apply()
@@ -118,6 +120,7 @@ class EInkSettingsStore private constructor(
     const val KEY_BRIGHTNESS = "brightness"
     const val KEY_ORIENTATION_LOCK = "orientation_lock"
     const val KEY_ANIMATIONS = "animations"
+    const val KEY_VERTICAL_SCROLL = "vertical_scroll"
     const val KEY_PAPER_GRAIN = "paper_grain"
     const val KEY_GHOSTING = "ghosting"
     const val KEY_READER_FOOTER = "reader_footer"

@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -12,10 +13,12 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
@@ -30,6 +33,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerSnapDistance
@@ -500,11 +506,6 @@ fun PdfPagerReader(
         PdfReflowPaginator.findScreenIndexForAnchor(reflowScreens, initialAnchor)
           .coerceIn(0, reflowScreens.lastIndex)
       }
-      val reflowPagerState =
-        rememberPagerState(
-          initialPage = startScreen,
-          pageCount = { reflowScreens.size },
-        )
       val scope = rememberCoroutineScope()
 
       DisposableEffect(controller, zoomedTarget) {
@@ -513,6 +514,202 @@ fun PdfPagerReader(
           controller.overlayOpen = false
         }
       }
+
+      if (settings.verticalScroll) {
+        val reflowListState = rememberLazyListState(initialFirstVisibleItemIndex = startScreen)
+        DisposableEffect(controller, reflowListState, reflowScreens) {
+          controller.onPrev = {
+            if (zoomedTarget == null) {
+              val delta = -(targetHeightPx * 0.85f)
+              scope.launch {
+                if (settings.animations) reflowListState.animateScrollBy(delta)
+                else reflowListState.scrollBy(delta)
+              }
+            }
+          }
+          controller.onNext = {
+            if (zoomedTarget == null) {
+              val delta = targetHeightPx * 0.85f
+              scope.launch {
+                if (settings.animations) reflowListState.animateScrollBy(delta)
+                else reflowListState.scrollBy(delta)
+              }
+            }
+          }
+          controller.onJumpTo = { pdfIdx ->
+            val targetPdf = pdfIdx.coerceIn(0, pageCount - 1)
+            val jumpAnchor = ReflowReadingAnchor(sourcePageIndex = targetPdf)
+            currentReflowAnchor = jumpAnchor
+            val screenIdx =
+              PdfReflowPaginator.findScreenIndexForAnchor(reflowScreens, jumpAnchor)
+                .coerceIn(0, reflowScreens.lastIndex)
+            pendingJumpTargetScreen = screenIdx
+            scope.launch { reflowListState.scrollToItem(screenIdx) }
+          }
+          onDispose {
+            controller.onPrev = null
+            controller.onNext = null
+            controller.onJumpTo = null
+          }
+        }
+
+        LaunchedEffect(reflowListState, reflowScreens) {
+          val targetAnchor = currentReflowAnchor ?: ReflowReadingAnchor(sourcePageIndex = currentPdfPage)
+          if (currentReflowAnchor == null) {
+            currentReflowAnchor = targetAnchor
+          }
+          val targetScreen =
+            PdfReflowPaginator.findScreenIndexForAnchor(reflowScreens, targetAnchor)
+              .coerceIn(0, reflowScreens.lastIndex)
+          if (reflowListState.firstVisibleItemIndex != targetScreen) {
+            pendingJumpTargetScreen = null
+            reflowListState.scrollToItem(targetScreen)
+          }
+          var lastSettledScreen: Int? = null
+          snapshotFlow { reflowListState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { screenIdx ->
+              val screen = reflowScreens.getOrNull(screenIdx) ?: return@collect
+              val isExplicitJump = pendingJumpTargetScreen == screenIdx
+              if (lastSettledScreen != null && lastSettledScreen != screenIdx) {
+                pendingJumpTargetScreen = null
+              }
+              val settle =
+                PdfReflowPaginator.evaluateScreenSettle(
+                  screen = screen,
+                  previousScreenIndex = lastSettledScreen,
+                  previousPdfPage = currentPdfPage,
+                  isExplicitJump = isExplicitJump,
+                )
+              lastSettledScreen = screenIdx
+              settle.updatedAnchor?.let { currentReflowAnchor = it }
+              currentPdfPage = settle.snapPdfPage
+              latestOnPageChanged(settle.snapPdfPage, pageCount)
+              if (settle.isSubPageTurn) {
+                latestOnScreenTurn()
+              }
+            }
+        }
+
+        LazyColumn(
+          state = reflowListState,
+          userScrollEnabled = zoomedTarget == null,
+          contentPadding = PaddingValues(vertical = 8.dp),
+          modifier =
+            Modifier.fillMaxSize()
+              .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(
+                  WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                ),
+              ),
+        ) {
+          itemsIndexed(reflowScreens, key = { idx, _ -> idx }) { _, screen ->
+            val singleFallback = screen.elements.singleOrNull() as? PaginatedReflowElement.FallbackPage
+            if (singleFallback != null) {
+              var fallbackBitmap by remember(holder, singleFallback.sourcePage, targetWidthPx, targetHeightPx, settings.pdfAutoCrop) {
+                mutableStateOf<ImageBitmap?>(null)
+              }
+              var renderFailed by remember(holder, singleFallback.sourcePage, targetWidthPx, targetHeightPx, settings.pdfAutoCrop) {
+                mutableStateOf(false)
+              }
+              var retryNonce by remember { mutableIntStateOf(0) }
+              LaunchedEffect(holder, singleFallback.sourcePage, targetWidthPx, targetHeightPx, settings.pdfAutoCrop, retryNonce) {
+                renderFailed = false
+                val rendered =
+                  holder.renderPage(
+                    index = singleFallback.sourcePage,
+                    maxWidth = targetWidthPx,
+                    maxHeight = targetHeightPx,
+                    autoCrop = settings.pdfAutoCrop,
+                  )
+                fallbackBitmap = rendered
+                renderFailed = rendered == null
+              }
+              val placeholderHeightDp = with(density) { (targetWidthPx * 1.414f).toInt().toDp() }
+              Box(
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .then(if (fallbackBitmap == null) Modifier.height(placeholderHeightDp) else Modifier)
+                    .background(Color(settings.tone.background))
+                    .pointerInput(singleFallback.sourcePage, fallbackBitmap) {
+                      detectTapGestures(
+                        onDoubleTap = {
+                          if (fallbackBitmap != null) {
+                            zoomedTarget =
+                              ReflowZoomTarget.FallbackPage(
+                                sourcePage = singleFallback.sourcePage,
+                                autoCrop = settings.pdfAutoCrop,
+                              )
+                          }
+                        },
+                        onTap = { tapOffset ->
+                          val width = size.width.toFloat().coerceAtLeast(1f)
+                          when (resolveReflowImageTapAction(tapOffset.x, width)) {
+                            ReflowImageTapAction.PREV_PAGE -> controller.goBackward()
+                            ReflowImageTapAction.NEXT_PAGE -> controller.goForward()
+                            ReflowImageTapAction.OPEN_ZOOM -> onCenterTap()
+                          }
+                        },
+                      )
+                    },
+                contentAlignment = Alignment.Center,
+              ) {
+                val bmp = fallbackBitmap
+                if (bmp != null) {
+                  Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillWidth,
+                    colorFilter = colorFilter,
+                    modifier = Modifier.fillMaxWidth(),
+                  )
+                } else if (renderFailed) {
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    Text(
+                      text = stringResource(R.string.pdf_page_render_error),
+                      color = Color(settings.tone.text),
+                      style = MaterialTheme.typography.bodyLarge,
+                    )
+                    OutlinedButton(onClick = { retryNonce += 1 }) {
+                      Text(text = stringResource(R.string.action_retry))
+                    }
+                  }
+                } else {
+                  CircularProgressIndicator(color = Color(settings.tone.text))
+                }
+              }
+            } else {
+              PdfPaginatedReflowScreen(
+                screen = screen,
+                holder = holder,
+                maxWidthPx = contentWidthPx,
+                settings = settings,
+                bodyTextStyle = bodyTextStyle,
+                headingTextStyle = headingTextStyle,
+                horizontalPaddingDp = horizontalPaddingDp,
+                topPaddingDp = 6.dp,
+                bottomPaddingDp = 6.dp,
+                paragraphSpacingDp = paragraphSpacingDp,
+                colorFilter = colorFilter,
+                onPrevPage = { controller.goBackward() },
+                onNextPage = { controller.goForward() },
+                onCenterTap = onCenterTap,
+                onImageTap = { element -> zoomedTarget = ReflowZoomTarget.InlineRegion(element) },
+                applySafeDrawingInsets = false,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
+          }
+        }
+      } else {
+      val reflowPagerState =
+        rememberPagerState(
+          initialPage = startScreen,
+          pageCount = { reflowScreens.size },
+        )
 
       DisposableEffect(controller, reflowPagerState, reflowScreens) {
         controller.onPrev = {
@@ -696,6 +893,7 @@ fun PdfPagerReader(
           )
         }
       }
+      }
 
       zoomedTarget?.let { zoomed ->
         BackHandler { zoomedTarget = null }
@@ -709,6 +907,125 @@ fun PdfPagerReader(
           onDismiss = { zoomedTarget = null },
           modifier = Modifier.fillMaxSize(),
         )
+      }
+    } else if (settings.verticalScroll && readingMode == PdfReadingMode.SMART_ORIGINAL) {
+      val pdfListState = rememberLazyListState(initialFirstVisibleItemIndex = currentPdfPage.coerceIn(0, pageCount - 1))
+      val scope = rememberCoroutineScope()
+      val autoCrop = settings.pdfAutoCrop
+      val placeholderHeightDp = with(density) { (targetWidthPx * 1.414f).toInt().toDp() }
+
+      DisposableEffect(controller, pdfListState, pageCount) {
+        controller.onPrev = {
+          val delta = -(targetHeightPx * 0.85f)
+          scope.launch {
+            if (settings.animations) pdfListState.animateScrollBy(delta)
+            else pdfListState.scrollBy(delta)
+          }
+        }
+        controller.onNext = {
+          val delta = targetHeightPx * 0.85f
+          scope.launch {
+            if (settings.animations) pdfListState.animateScrollBy(delta)
+            else pdfListState.scrollBy(delta)
+          }
+        }
+        controller.onJumpTo = { index ->
+          val target = index.coerceIn(0, pageCount - 1)
+          scope.launch { pdfListState.scrollToItem(target) }
+        }
+        onDispose {
+          controller.onPrev = null
+          controller.onNext = null
+          controller.onJumpTo = null
+        }
+      }
+
+      LaunchedEffect(pdfListState, pageCount) {
+        snapshotFlow { pdfListState.firstVisibleItemIndex }
+          .distinctUntilChanged()
+          .collect { page ->
+            currentPdfPage = page
+            currentReflowAnchor = null
+            latestOnPageChanged(page, pageCount)
+          }
+      }
+
+      LazyColumn(
+        state = pdfListState,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier =
+          Modifier.fillMaxSize()
+            .background(Color(settings.tone.background))
+            .windowInsetsPadding(
+              WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+              ),
+            ),
+      ) {
+        items(pageCount, key = { it }) { pageIndex ->
+          var bitmap by remember(holder, pageIndex, autoCrop) { mutableStateOf<ImageBitmap?>(null) }
+          var renderFailed by remember(holder, pageIndex, autoCrop) { mutableStateOf(false) }
+          var retryNonce by remember { mutableIntStateOf(0) }
+
+          LaunchedEffect(holder, pageIndex, targetWidthPx, targetHeightPx, autoCrop, retryNonce) {
+            renderFailed = false
+            val rendered =
+              holder.renderPage(
+                index = pageIndex,
+                maxWidth = targetWidthPx,
+                maxHeight = targetHeightPx,
+                autoCrop = autoCrop,
+              )
+            bitmap = rendered
+            renderFailed = rendered == null
+          }
+
+          Box(
+            modifier =
+              Modifier.fillMaxWidth()
+                .then(if (bitmap == null) Modifier.height(placeholderHeightDp) else Modifier)
+                .pointerInput(pageIndex) {
+                  detectTapGestures(
+                    onTap = { tapOffset ->
+                      val width = size.width.toFloat().coerceAtLeast(1f)
+                      when {
+                        tapOffset.x < width * 0.25f -> latestController.goBackward()
+                        tapOffset.x > width * 0.75f -> latestController.goForward()
+                        else -> latestOnCenterTap()
+                      }
+                    },
+                  )
+                },
+            contentAlignment = Alignment.Center,
+          ) {
+            val bmp = bitmap
+            if (bmp != null) {
+              Image(
+                bitmap = bmp,
+                contentDescription = null,
+                contentScale = ContentScale.FillWidth,
+                colorFilter = colorFilter,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            } else if (renderFailed) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                Text(
+                  text = stringResource(R.string.pdf_page_render_error),
+                  color = Color(settings.tone.text),
+                  style = MaterialTheme.typography.bodyLarge,
+                )
+                OutlinedButton(onClick = { retryNonce += 1 }) {
+                  Text(text = stringResource(R.string.action_retry))
+                }
+              }
+            } else {
+              CircularProgressIndicator(color = Color(settings.tone.text))
+            }
+          }
+        }
       }
     } else {
       val pagerState =
@@ -1273,6 +1590,7 @@ private fun PdfPaginatedReflowScreen(
   onCenterTap: () -> Unit,
   onImageTap: (PaginatedReflowElement.InlineImage) -> Unit,
   modifier: Modifier = Modifier,
+  applySafeDrawingInsets: Boolean = true,
 ) {
   val density = LocalDensity.current
   val inkColor = Color(settings.tone.text)
@@ -1281,10 +1599,16 @@ private fun PdfPaginatedReflowScreen(
     modifier =
       modifier
         .background(Color(settings.tone.background))
-        .windowInsetsPadding(
-          WindowInsets.safeDrawing.only(
-            WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
-          ),
+        .then(
+          if (applySafeDrawingInsets) {
+            Modifier.windowInsetsPadding(
+              WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+              ),
+            )
+          } else {
+            Modifier
+          },
         )
         .pointerInput(onPrevPage, onNextPage, onCenterTap) {
           detectTapGestures(

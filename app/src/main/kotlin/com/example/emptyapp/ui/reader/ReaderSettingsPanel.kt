@@ -345,6 +345,9 @@ private fun ControlsSettingsTab(
   onChange: ((EInkSettings) -> EInkSettings) -> Unit,
 ) {
   SettingsSectionTitle(stringResource(R.string.settings_section_reading))
+  SettingsSwitchRow(stringResource(R.string.settings_vertical_scroll), settings.verticalScroll) { on ->
+    onChange { it.copy(verticalScroll = on) }
+  }
   SettingsSwitchRow(stringResource(R.string.settings_focus_mode), settings.focusMode) { on ->
     onToggleFocusMode(on)
   }
