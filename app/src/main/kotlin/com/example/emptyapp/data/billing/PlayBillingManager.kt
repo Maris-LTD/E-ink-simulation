@@ -88,7 +88,17 @@ class PlayBillingManager(
     }
 
   fun startConnection() {
-    if (billingClient.isReady || !isConnecting.compareAndSet(false, true)) return
+    if (billingClient.isReady) {
+      mutableState.update { it.copy(isConnected = true, catalogError = null) }
+      if (mutableState.value.products.isEmpty() && !mutableState.value.isLoadingCatalog) {
+        scope.launch {
+          queryCatalog()
+          refreshPurchases()
+        }
+      }
+      return
+    }
+    if (!isConnecting.compareAndSet(false, true)) return
     billingClient.startConnection(stateListener)
   }
 
@@ -120,7 +130,17 @@ class PlayBillingManager(
         inappResult.responseCode != BillingResponseCode.OK -> inappResult
         else -> null
       }
-    val error = failedResult?.let { BillingMessage.Error(it.responseCode, it.debugMessage) }
+    val hasAnyProProduct = mapped.keys.any(BillingCatalogHelper::isProProduct)
+    val error =
+      failedResult?.let { BillingMessage.Error(it.responseCode, it.debugMessage) }
+        ?: if (!hasAnyProProduct) {
+          BillingMessage.Error(
+            BillingResponseCode.ITEM_UNAVAILABLE,
+            "No Pro products returned (subs=${subs.size}, inapp=${inapp.size})",
+          )
+        } else {
+          null
+        }
     mutableState.update { it.copy(isLoadingCatalog = false, products = mapped, catalogError = error) }
     if (error != null) {
       mutableMessages.tryEmit(error)
